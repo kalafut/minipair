@@ -2,6 +2,7 @@ package minipair
 
 import (
 	"errors"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -113,7 +114,7 @@ func TestMatchValidation(t *testing.T) {
 }
 
 func TestMatchOverflow(t *testing.T) {
-	edges := []Edge{{0, 1, Cost{maxWeight, maxWeight}}, {2, 3, Cost{1}}}
+	edges := []Edge{{0, 1, Cost{math.MaxInt64, math.MaxInt64}}, {2, 3, Cost{1}}}
 	if _, _, err := Match(4, edges); !errors.Is(err, ErrCostOverflow) {
 		t.Errorf("err = %v, want ErrCostOverflow", err)
 	}

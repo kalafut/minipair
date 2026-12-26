@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"slices"
 
 	mwm "github.com/std000/mvm-go"
@@ -24,9 +25,9 @@ type Edge struct {
 }
 
 // ErrCostOverflow is returned when the costs are too large to combine into
-// the single weights the matcher works with. Costs grow with the number of
-// nodes and with the values in the lower tiers; at the scale of a chess
-// tournament or club (up to roughly 1000 players) this does not happen.
+// the single 128-bit weights the matcher works with. The room needed grows
+// with the number of nodes, the number of tiers, and the values in them.
+// PairRound also returns it for histories with too many distinct scores.
 var ErrCostOverflow = errors.New("pairing costs too large to combine")
 
 // Match is the general pairing engine underneath PairRound, for callers
@@ -75,10 +76,10 @@ func Match(n int, edges []Edge) (pairs [][2]int, unmatched []int, err error) {
 		// The matcher maximizes weight, so invert costs. The +1 keeps
 		// every weight positive; maxCardinality pairs as many nodes as the
 		// (possibly incomplete) graph allows before weighing costs.
-		maxCost := slices.Max(totals)
+		maxCost := maxOf(totals)
 		g := make([]mwm.GraphEdge, len(edges))
 		for k, e := range edges {
-			g[k] = mwm.GraphEdge{Node1: int64(e.A), Node2: int64(e.B), Weight: maxCost - totals[k] + 1}
+			g[k] = mwm.GraphEdge{Node1: int64(e.A), Node2: int64(e.B), Weight: maxCost.Sub(totals[k]).Add(mwm.NewWeight(1))}
 		}
 		for _, r := range mwm.NewMaximumWeightedMatching().MaxWeightMatching(g, true) {
 			pairs = append(pairs, [2]int{int(min(r.First, r.Second)), int(max(r.First, r.Second))})
@@ -98,36 +99,57 @@ func Match(n int, edges []Edge) (pairs [][2]int, unmatched []int, err error) {
 	return pairs, unmatched, nil
 }
 
-// maxWeight keeps the matcher's internal dual arithmetic well clear of
-// int64 overflow.
-const maxWeight = math.MaxInt64 / 16
+// maxWeight keeps the matcher's internal dual arithmetic clear of overflow.
+var maxWeight = mwm.Weight{Hi: math.MaxInt64 / 16}
+
+// mul returns a*v for non-negative a and v, and whether it is below maxWeight.
+func mul(a mwm.Weight, v int64) (mwm.Weight, bool) {
+	h1, l := bits.Mul64(a.Lo, uint64(v))
+	h2, l2 := bits.Mul64(uint64(a.Hi), uint64(v))
+	hi, c := bits.Add64(h1, l2, 0)
+	w := mwm.Weight{Hi: int64(hi), Lo: l}
+	return w, h2 == 0 && c == 0 && hi <= math.MaxInt64 && w.Less(maxWeight)
+}
+
+// maxOf returns the largest of the non-negative weights ws.
+func maxOf(ws []mwm.Weight) (m mwm.Weight) {
+	for _, w := range ws {
+		if m.Less(w) {
+			m = w
+		}
+	}
+	return m
+}
 
 // flatten collapses tiered costs into single integers that preserve
 // lexicographic order for any matching of at most k edges. Each tier's unit
 // is chosen larger than the worst possible sum of all lower tiers over k
 // edges.
-func flatten(edges []Edge, k int) ([]int64, error) {
+func flatten(edges []Edge, k int) ([]mwm.Weight, error) {
 	k = max(k, 1)
 	tiers := 0
 	for _, e := range edges {
 		tiers = max(tiers, len(e.Cost))
 	}
-	totals := make([]int64, len(edges))
+	totals := make([]mwm.Weight, len(edges))
 	for t := tiers - 1; t >= 0; t-- {
-		lowerMax := slices.Max(totals)
-		if lowerMax > maxWeight/int64(k) {
+		unit, ok := mul(maxOf(totals), int64(k))
+		if !ok {
 			return nil, ErrCostOverflow
 		}
-		unit := lowerMax*int64(k) + 1
+		unit = unit.Add(mwm.NewWeight(1))
 		for i, e := range edges {
-			if t >= len(e.Cost) {
+			if t >= len(e.Cost) || e.Cost[t] == 0 {
 				continue
 			}
-			v := e.Cost[t]
-			if v != 0 && v > (maxWeight-totals[i])/unit {
+			x, ok := mul(unit, e.Cost[t])
+			if !ok {
 				return nil, ErrCostOverflow
 			}
-			totals[i] += v * unit
+			totals[i] = totals[i].Add(x)
+			if !totals[i].Less(maxWeight) {
+				return nil, ErrCostOverflow
+			}
 		}
 	}
 	return totals, nil

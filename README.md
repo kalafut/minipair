@@ -94,14 +94,15 @@ The matching uses a fork of `github.com/std000/mvm-go`, selected by a
 importing minipair must repeat it:
 
 ```
-replace github.com/std000/mvm-go => github.com/kalafut/mvm-go v0.0.0-20261101221550-328b009c2684
+replace github.com/std000/mvm-go => github.com/kalafut/mvm-go v0.0.0-20261226234432-c9364ac39c10
 ```
 
 ## Limitations
 
 - Standings have no tiebreak systems yet; ties are broken by rating.
-- Fields larger than roughly 1000 players return an error, because pairing
-  costs no longer fit in an int64.
+- There is room for at least 2000 players with up to 40 distinct scores (an
+  event of 20 or more rounds could have more). Past that, `PairRound` may
+  return `ErrCostOverflow`.
 - A team larger than half the field cannot be fully paired
   (`ErrNoPairing`).
 

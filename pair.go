@@ -28,11 +28,11 @@
 //     bottom of the higher group and the top of the lower group; the bye
 //     goes to the lowest-rated eligible player.
 //
-// Field size limit: the tiers are packed into a single int64 weight, and
-// the space each tier needs grows with the number of players. Beyond
-// roughly 1000 players (in later rounds, when every tier is in use)
-// PairRound returns a "pairing costs too large to combine" error rather
-// than risk overflow. Fields within the limit are paired exactly.
+// Size limits: the tiers are packed into a single 128-bit weight, and the
+// space they need grows with the number of players and of distinct scores.
+// There is room for at least 2000 players with up to 40 distinct scores,
+// which takes an event of 20 or more rounds to exceed. Past the limits
+// PairRound returns ErrCostOverflow; within them, pairing is exact.
 package minipair
 
 import (
@@ -283,7 +283,7 @@ func match(es []entry, m Method, excluded map[idPair]bool) ([][2]int, int, error
 	n := len(es)
 	ngroups := es[n-1].group + 1
 	if ngroups > maxGroups {
-		return nil, 0, fmt.Errorf("too many distinct scores (%d, max %d)", ngroups, maxGroups)
+		return nil, 0, fmt.Errorf("%w: too many distinct scores (%d, max %d)", ErrCostOverflow, ngroups, maxGroups)
 	}
 	var edges []Edge
 	for i := range n {

@@ -1,6 +1,7 @@
 package minipair
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -156,6 +157,73 @@ func TestLargeField(t *testing.T) {
 			results[i] = Result(1 + rng.IntN(3))
 		}
 		h = record(h, r, results...)
+	}
+}
+
+// A long event with an odd field has many distinct scores as well as byes,
+// which once took more than an int64 (from about round 12 at this size).
+func TestLongEvent(t *testing.T) {
+	const n, rounds = 151, 15
+	ratings := make([]int, n)
+	for i := range ratings {
+		ratings[i] = 2500 - 10*i
+	}
+	ps := field(ratings...)
+	rng := rand.New(rand.NewPCG(1, n))
+	var h []Game
+	for rd := range rounds {
+		r := mustPair(t, ps, h, Options{})
+		st := buildStats(h)
+		if r.Bye == nil || len(r.Pairings) != n/2 {
+			t.Fatalf("round %d: %d boards, bye %v", rd+1, len(r.Pairings), r.Bye)
+		}
+		if s := st[r.Bye.ID]; s != nil && s.hadBye {
+			t.Errorf("round %d: second bye for %s", rd+1, r.Bye.ID)
+		}
+		results := make([]Result, len(r.Pairings))
+		for i, g := range r.Pairings {
+			if s := st[g.White.ID]; s != nil && s.opponents[g.Black.ID] {
+				t.Errorf("round %d: rematch %s-%s", rd+1, g.White.ID, g.Black.ID)
+			}
+			switch {
+			case rng.IntN(100) < 5:
+				results[i] = Draw
+			case g.White.Rating > g.Black.Rating:
+				results[i] = WhiteWins
+			default:
+				results[i] = BlackWins
+			}
+		}
+		h = record(h, r, results...)
+	}
+}
+
+// The documented limits: 2000 players and maxGroups scores fit even if one
+// game were the worst possible in every tier at once.
+func TestDocumentedLimits(t *testing.T) {
+	const n = 2000
+	var c cost
+	c[tierForbidden] = 1
+	c[tierColorAbs] = 1
+	c[tierBye] = maxGroups - 1
+	c[tierScore] = floatCost(0, maxGroups-1, maxGroups)
+	c[tierColorPref] = 1
+	c[tierOrder] = n / 2 * n / 2
+	if _, err := flatten([]Edge{{A: 0, B: 1, Cost: c[:]}}, n/2); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTooManyScores(t *testing.T) {
+	ps := field(make([]int, maxGroups+1)...)
+	var h []Game
+	for i, p := range ps {
+		for range i {
+			h = append(h, Game{White: p.ID, Result: Draw})
+		}
+	}
+	if _, err := PairRound(ps, h, Options{}); !errors.Is(err, ErrCostOverflow) {
+		t.Errorf("err = %v, want ErrCostOverflow", err)
 	}
 }
 
@@ -352,14 +420,14 @@ func cleanPairingExists(ps []Player, h []Game, excl []Exclusion) bool {
 			if s := st[a.ID]; s != nil && s.opponents[b.ID] {
 				continue
 			}
-			g = append(g, mwm.GraphEdge{Node1: int64(i), Node2: int64(j), Weight: 1})
+			g = append(g, mwm.GraphEdge{Node1: int64(i), Node2: int64(j), Weight: mwm.NewWeight(1)})
 		}
 	}
 	nodes := len(ps)
 	if nodes%2 == 1 {
 		for i, p := range ps {
 			if s := st[p.ID]; s == nil || !s.hadBye {
-				g = append(g, mwm.GraphEdge{Node1: int64(i), Node2: int64(nodes), Weight: 1})
+				g = append(g, mwm.GraphEdge{Node1: int64(i), Node2: int64(nodes), Weight: mwm.NewWeight(1)})
 			}
 		}
 		nodes++
